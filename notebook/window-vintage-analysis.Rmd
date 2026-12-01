@@ -1,0 +1,629 @@
+```         
+```
+
+# Experiment on Implementation of PCA and K-means Algorithm to improve the accuracy of Decision Tree Scoring Model
+
+#### **Author: Tram Anh Hoang**
+
+**Date: 2025-01-15**
+
+## 1. Abstract
+
+Credit Score is always.... (write it later)
+
+**Paper:** A Decision Tree Scoring Model Based on Genetic Algorithm and K-Means Algorithm (PDF), November 2008
+
+[DOI:[10.1109/ICCIT.2008.110](DOI:%5B10.1109/ICCIT.2008.110){.uri}](http://dx.doi.org/10.1109/ICCIT.2008.110)
+
+**Dataset:** UCI Repository of Machine Learning Databases
+
+Hofmann, H. (1994). Statlog (German Credit Data) [Dataset]. UCI Machine Learning Repository. <https://doi.org/10.24432/C5NC77>.
+
+Quinlan, R. (1987). Statlog (Australian Credit Approval) [Dataset]. UCI Machine Learning Repository. <https://doi.org/10.24432/C59012>.
+
+To define Good and Bad customers for Machine Learning Modelling, [Vintage Analysis](https://www.listendata.com/2019/09/credit-risk-vintage-analysis.html) Concept will be used in this project.
+
+## 2. About the Dataset
+
+Here comes our **Credit Card Dataset for Machine Learning** I found on Kaggle, however today I'll use this for experiment in clustering techniques to try replicate process and compare with the paper findings above.
+
+[Data Source](https://www.kaggle.com/datasets/rikdifos/credit-card-approval-prediction/data)
+
+Data Dictionary
+
+`credit_record.csv` contains loan accounts' credit records, while the `application_record.csv` contains appliers' features, such as gender, income. the detailed data explanation is here:
+
+| **credit_record.csv** |               |                                                                                                                                                                                                                              |
+|-------------------|-------------------|----------------------------------|
+| Feature name          | Explanation   | Remarks                                                                                                                                                                                                                      |
+| `ID`                  | Client number |                                                                                                                                                                                                                              |
+| `MONTHS_BALANCE`      | Record month  | The month of the extracted data is the starting point, backwards, 0 is the current month, -1 is the previous month, and so on                                                                                                |
+| `STATUS`              | Status        | 0: 1-29 days past due 1: 30-59 days past due 2: 60-89 days overdue 3: 90-119 days overdue 4: 120-149 days overdue 5: Overdue or bad debts, write-offs for more than 150 days C: paid off that month X: No loan for the month |
+
+| **application_record.csv** |                          |                                                                                             |
+|-------------------|-------------------|----------------------------------|
+| Feature name               | Explanation              | Remarks                                                                                     |
+| `ID`                       | Client number            |                                                                                             |
+| `CODE_GENDER`              | Gender                   |                                                                                             |
+| `FLAG_OWN_CAR`             | Is there a car           |                                                                                             |
+| `FLAG_OWN_REALTY`          | Is there a property      |                                                                                             |
+| `CNT_CHILDREN`             | Number of children       |                                                                                             |
+| `AMT_INCOME_TOTAL`         | Annual income            |                                                                                             |
+| `NAME_INCOME_TYPE`         | Income category          |                                                                                             |
+| `NAME_EDUCATION_TYPE`      | Education level          |                                                                                             |
+| `NAME_FAMILY_STATUS`       | Marital status           |                                                                                             |
+| `NAME_HOUSING_TYPE`        | Way of living            |                                                                                             |
+| `DAYS_BIRTH`               | Birthday                 | Count backwards from current day (0), -1 means yesterday                                    |
+| `DAYS_EMPLOYED`            | Start date of employment | Count backwards from current day(0). If positive, it means the person currently unemployed. |
+| `FLAG_MOBIL`               | Is there a mobile phone  |                                                                                             |
+| `FLAG_WORK_PHONE`          | Is there a work phone    |                                                                                             |
+| `FLAG_PHONE`               | Is there a phone         |                                                                                             |
+| `FLAG_EMAIL`               | Is there an email        |                                                                                             |
+| `OCCUPATION_TYPE`          | Occupation               |                                                                                             |
+| `CNT_FAM_MEMBERS`          | Family size              |                                                                                             |
+
+## 3. Clean data
+
+------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+
+```{r}
+include = FALSE
+warning = FALSE
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(tibble)
+library(readr)
+library(ggplot2)
+library(corrplot)
+library(data.table)
+library(lubridate)
+library(Hmisc)
+library(funModeling)
+library(janitor)
+library(purrr)
+library(visdat)
+```
+
+```{r}
+# Set the working directory
+swd <- "../data"
+setwd(swd)
+
+# Load the datasets
+df_ar <- read.csv("application_record.csv", stringsAsFactors = FALSE)
+df_cr <- read.csv("credit_record.csv", stringsAsFactors = FALSE)
+
+
+```
+
+```{r}
+glimpse(df_ar)
+glimpse(df_cr)
+
+head(df_ar)
+head(df_cr)
+
+# Clean column names
+df_ar <- df_ar %>% clean_names()
+df_cr <- df_cr %>% clean_names()
+# Handle missing values
+df_ar <- df_ar %>% drop_na()
+df_cr <- df_cr %>% drop_na()
+```
+
+```{r}
+ print(status(df_ar))
+ print(status(df_cr))
+ # Summarize numerical columns in Application Record
+freq(df_ar)
+freq(df_cr)
+```
+
+```{r}
+# Function to print all unique values in categorical columns
+print_all_unique_values <- function(df) {
+  df %>%
+    select(where(is.character)) %>% # Select only character (categorical) columns
+    summarise(across(everything(), ~ list(unique(.)))) %>% # Get unique values as lists
+    pivot_longer(cols = everything(), names_to = "Column", values_to = "Unique_Values") %>% # Reshape for display
+    mutate(
+      Num_Unique_Values = map_int(Unique_Values, length), # Count unique values
+      All_Unique_Values = map_chr(Unique_Values, ~ paste(., collapse = ", ")) # Combine all unique values as a single string
+    ) %>%
+    select(Column, Num_Unique_Values, All_Unique_Values) %>% # Select relevant columns
+    print(n = Inf) # Print all rows
+}
+
+
+print_all_unique_values(df_ar)
+print_all_unique_values(df_cr)
+
+```
+
+```{r}
+colSums(is.na(df_ar))
+colSums(is.na(df_cr))
+
+```
+
+```{r}
+
+cat("Unique IDs in Application Record:", df_ar %>% pull(id) %>% n_distinct(), "\n")
+cat("Unique IDs in Credit Record:", df_cr %>% pull(id) %>% n_distinct(), "\n")
+# Unique values in categorical columns
+df_ar %>%
+  summarise_all(~n_distinct(.)) %>%
+  pivot_longer(cols = everything(), names_to = "Column", values_to = "Unique_Values")
+# Count the number of shared IDs
+shared_ids <- intersect(df_ar$id, df_cr$id)
+```
+
+Looking at number of rows and count of unique IDs, the discrepancy indicates that there are some customers applied for the credit card more than 1 time.
+
+```{r}
+
+# Find rows with duplicate IDs
+duplicate_ids <- df_ar %>%
+  group_by(id) %>%
+  filter(n() > 1) %>% # Select IDs that appear more than once
+  ungroup()
+
+# Count the number of duplicate IDs
+num_duplicate_ids <- n_distinct(duplicate_ids$id)
+
+# Count the total duplicate rows (rows with repeated IDs)
+total_duplicate_rows <- nrow(duplicate_ids)
+
+# Display the results
+cat("Number of duplicate IDs:", num_duplicate_ids, "\n")
+cat("Total duplicate rows:", total_duplicate_rows, "\n")
+
+# Preview the rows with duplicate IDs
+print(duplicate_ids %>% arrange(id) %>% head())
+```
+
+Exact duplicates will be removed, and non-exact duplicates will be retained by the first occurrence of each ID
+
+```{r}
+df_ar_cleaned <- df_ar %>%
+  distinct() # Remove exact duplicates
+cat("Rows after removing exact duplicates:", nrow(df_ar_cleaned), "\n")
+```
+
+```{r}
+# Retain the first occurrence of each ID
+df_ar_cleaned <- df_ar %>%
+  group_by(id) %>%
+  slice(1) %>% # Keep the first row for each `id`
+  ungroup()
+
+cat("Rows after resolving duplicates:", nrow(df_ar_cleaned), "\n")
+
+```
+
+## 4. Explore Data & Define Good/Bad Attritutes
+
+#### 4.1. Window Analysis
+
+Customer behavior changes over time, so it is important to examine how long accounts remain active and how they perform during specific periods. The observation window is a key factor in this process. If the window is too short, it may not fully capture user behavior, leading to unnecessary noise and reducing the model's accuracy.
+
+```{r}
+
+# Convert credit data to wide format with each ID as a row
+pivot_tb <- df_cr %>%
+  pivot_wider(
+    id_cols = id,  # Each ID corresponds to a row
+    names_from = months_balance,  # Columns from MONTHS_BALANCE
+    values_from = status          # Values from STATUS
+  )
+pivot_tb
+```
+
+```{r}
+# Calculate open_month (smallest MONTHS_BALANCE) and end_month (largest MONTHS_BALANCE)
+pivot_tb <- df_cr %>%
+  group_by(id) %>%
+  summarise(
+    open_month = min(months_balance), # Earliest month (loan granted)
+    end_month = max(months_balance)  # Latest month (loan observed)
+  ) %>%
+  mutate(
+    window = end_month - open_month # Observation window
+  )
+
+```
+
+```{r}
+# Initialize an empty vector for storing ratios
+ratios <- c()
+
+# Loop through the range (0 to 60)
+for (i in 0:60) {
+  # Calculate the ratio: accounts with `window < i` divided by total unique IDs
+  ratio <- nrow(pivot_tb %>% filter(window < i)) / n_distinct(pivot_tb$id)
+  # Append the ratio to the vector
+  ratios <- c(ratios, ratio)
+}
+
+# Convert ratios to a data frame for plotting
+ratio_df <- data.frame(
+  observe_window = 0:60,
+  account_ratio = ratios
+)
+
+# Plot the result
+library(ggplot2)
+ggplot(ratio_df, aes(x = observe_window, y = account_ratio)) +
+  geom_line() +
+  labs(
+    title = " ",
+    x = "Observe Window",
+    y = "Account Ratio"
+  ) +
+  theme_minimal()
+
+```
+
+We could see that a 60 months observe window covers all appliers, while 20 months window contains about 52% records.
+
+```{r}
+# Merge with df_cr
+df_cr <- df_cr %>%
+  left_join(pivot_tb, by = "id") 
+df_cr
+```
+
+```{r}
+# Filter window > 20
+df_cr_20 <- df_cr %>%
+  filter(window > 20)
+df_cr_20
+```
+
+```{r}
+# Function to calculate the observation window
+calculate_observe <- function(credit, status_condition) {
+  # Total unique IDs
+  id_sum <- credit %>% pull(id) %>% n_distinct()
+  
+  # Create a binary status column based on the given condition
+  credit <- credit %>%
+    mutate(status = if_else(eval(parse(text = status_condition)), 1, 0),
+           month_on_book = months_balance - open_month)
+  
+  # Calculate the first delinquency month for each customer
+  minagg <- credit %>%
+    filter(status == 1) %>%
+    group_by(id) %>%
+    summarise(month_on_book = min(month_on_book), .groups = "drop")
+  
+  # Initialize a data frame for cumulative rate calculation
+  obslst <- tibble(month_on_book = 0:60, rate = NA_real_)
+  lst <- character()  # To track cumulative bad customers
+  
+  # Loop through months to calculate cumulative rate
+  for (i in 0:60) {
+    due <- minagg %>%
+      filter(month_on_book == i) %>%
+      pull(id)
+    lst <- union(lst, due)  # Add unique IDs to the cumulative list
+    obslst <- obslst %>%
+      mutate(rate = if_else(month_on_book == i, length(lst) / id_sum, rate))
+  }
+  
+  return(obslst$rate)
+}
+
+# Define the status conditions and calculate the observation windows
+command0 <- "status %in% c('0', '1', '2', '3', '4', '5')"
+morethan1 <- calculate_observe(df_cr, command0)
+
+command30 <- "status %in% c('1', '2', '3', '4', '5')"
+morethan30 <- calculate_observe(df_cr, command30)
+
+command60 <- "status %in% c('2', '3', '4', '5')"
+morethan60 <- calculate_observe(df_cr, command60)
+
+command90 <- "status %in% c('3', '4', '5')"
+morethan90 <- calculate_observe(df_cr, command90)
+
+command120 <- "status %in% c('4', '5')"
+morethan120 <- calculate_observe(df_cr, command120)
+
+command150 <- "status == '5'"
+morethan150 <- calculate_observe(df_cr, command150)
+
+# Combine results into a data frame
+obslst <- tibble(
+  `Past Due > 30 Days` = morethan30,
+  `Past Due > 60 Days` = morethan60,
+  `Past Due > 90 Days` = morethan90,
+  `Past Due > 120 Days` = morethan120,
+  `Past Due > 150 Days` = morethan150
+)
+
+# Plot the cumulative percentage of bad customers
+obslst <- obslst %>%
+  mutate(Months_On_Books = 0:60) %>%
+  pivot_longer(cols = -Months_On_Books, names_to = "Category", values_to = "Rate")
+
+ggplot(obslst, aes(x = Months_On_Books, y = Rate, color = Category)) +
+  geom_line() +
+  labs(
+    title = "Cumulative % of Bad Customers Analysis",
+    x = "Months on Books",
+    y = "Cumulative %"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "right") +
+  scale_y_continuous(labels = scales::percent)
+```
+
+**Observations**
+
+-   Most customers fall into the `>30 days past due` category within the first 10 months, highlighting a high early delinquency risk.
+
+-   Severe delinquencies (`>90 days`, `>120 days`, `>150 days`) are less frequent and grow slowly over time.
+
+-   Delinquency trends plateau after 20–30 months, indicating reduced risk for long-tenure accounts.
+
+-   Minor delinquencies (`>30 days`) affect a significant portion (\~12%) of accounts, while extreme delinquencies (`>150 days`) are rare (\~2%).
+
+Based on the observations, the **first 20 months** of account activity is the most appropriate window for determining good vs. bad attributes because:
+
+-   **Early Delinquencies Drive Risk**:
+
+    -   Most delinquencies (`>30 days past due`) occur within the first 10–20 months.
+
+    -   Customers who remain in good standing during this period are highly likely to stay good in the long term.
+
+-   **Behavior Stabilizes Beyond 20 Months**:
+
+    -   Delinquency rates plateau after 20 months, indicating minimal new bad behavior after this point.
+
+    -   Accounts with no issues during this period can be confidently labeled as "Good."
+
+#### 4.2. **Delinquency** Analysis
+
+Delinquency analysis during EDA is critical to understanding customer repayment behavior and identifying risk patterns early in the analysis. It helps quantify the proportion of customers at different levels of delinquency (e.g., \>30 days, \>60 days), detect trends across time windows, and highlight early-stage repayment issues. This insight informs thresholds for defining Good/Bad customers, improves feature engineering for predictive modeling, and guides targeted intervention strategies to mitigate credit risk effectively.
+
+```{r}
+# Function to calculate bad customer rate
+calculate_rate <- function(pivot_tb, df_cr, status_condition) {
+  # Add a 'status' column to the dataset based on the given condition
+  df_cr <- df_cr %>%
+    mutate(status = if_else(eval(parse(text = status_condition)), 1, 0))
+  
+  # Summarize to get the total status for each ID
+  sumagg <- df_cr %>%
+    group_by(id) %>%
+    summarise(status = sum(status), .groups = "drop")
+  
+  # Merge the summarized data back into pivot_tb
+  pivot_tb <- pivot_tb %>%
+    left_join(sumagg, by = "id") %>%
+    mutate(status = if_else(status > 1, 1, status)) # Cap status at 1
+  
+  # Calculate the bad customer rate
+  rate <- sum(pivot_tb$status, na.rm = TRUE) / nrow(pivot_tb)
+  
+  return(round(rate, 5))
+}
+
+# Define the commands and calculate bad customer rates
+command1 <- "status %in% c('0', '1', '2', '3', '4', '5')"
+morethan1 <- calculate_rate(pivot_tb, df_cr, command1)
+
+command30 <- "status %in% c('1', '2', '3', '4', '5')"
+morethan30 <- calculate_rate(pivot_tb, df_cr, command30)
+
+command60 <- "status %in% c('2', '3', '4', '5')"
+morethan60 <- calculate_rate(pivot_tb, df_cr, command60)
+
+command90 <- "status %in% c('3', '4', '5')"
+morethan90 <- calculate_rate(pivot_tb, df_cr, command90)
+
+command120 <- "status %in% c('4', '5')"
+morethan120 <- calculate_rate(pivot_tb, df_cr, command120)
+
+command150 <- "status == '5'"
+morethan150 <- calculate_rate(pivot_tb, df_cr, command150)
+
+# Create the summary data frame
+summary_dt <- tibble(
+  situation = c(
+    "Past Due More Than 1 Day",
+    "Past Due More Than 30 Days",
+    "Past Due More Than 60 Days",
+    "Past Due More Than 90 Days",
+    "Past Due More Than 120 Days",
+    "Past Due More Than 150 Days"
+  ),
+  bad_customer_ratio = c(
+    morethan1,
+    morethan30,
+    morethan60,
+    morethan90,
+    morethan120,
+    morethan150
+  )
+)
+
+# Display the summary
+print(summary_dt)
+```
+
+**Observations:**
+
+-   Approximately 87% of customers have at least one late payment (`>1 day past due`), indicating widespread short-term delinquency.
+
+-   Only \~11.6% of customers are more than 30 days past due, reflecting a sharp decline in the severity of delinquencies.
+
+-   Severe delinquencies (`>90 days`) are rare, affecting only \~0.7% of customers, with further decreases at `>120 days` (0.5%) and `>150 days` (0.4%).
+
+#### 4.3. Define Good/Bad Attribute
+
+Based on delinquency analysis and window analysis, I've defined the logic as below for labelling customers:
+
+-   **Bad Customers**: Customers with **any delinquency \>30 days past due** during the **first 20 months** of account
+
+-   **Good Customers**: Customers with **no delinquency \>30 days past due** during the **first 20 months**.
+
+This **20-month window** captures early-stage repayment behavior, where most delinquencies occur, and provides a strong predictor of long-term risk. Moreover, **Delinquencies ≤30 days** are recoverable and less indicative of severe risk, while stabilization beyond 20 months suggests lower long-term delinquency likelihood. This approach enables effective early risk identification and targeted interventions.
+
+```{r}
+
+# Filter IDs with observation windows > 20
+df_cr_20 <- df_cr %>%
+  filter(window > 20)
+df_cr_20
+```
+
+```{r}
+# Create a binary status column (1 = overdue, 0 = not overdue)
+df_cr <- df_cr %>%
+  mutate(
+    status = if_else(status %in% c("2", "3", "4", "5"), 1, 0),
+    month_on_book = months_balance - open_month # Calculate months since account opening
+  ) %>%
+  arrange(id, month_on_book) # Sort by ID and month_on_book
+df_cr
+```
+
+```         
+```
+
+```{r}
+# Count how many users opened accounts in each month
+denominator <- pivot_tb %>%
+  group_by(open_month) %>%
+  summarise(sta_sum = n()) # Number of users in each open_month
+denominator
+```
+
+```{r}
+# Group by open_month and month_on_book
+vintage <- df_cr %>%
+  group_by(open_month, month_on_book) %>%
+  summarise(
+    sta_sum = n(), # Count of IDs in each combination of open_month and month_on_book
+    .groups = "drop"
+  ) %>%
+  mutate(due_count = NA) %>% # Add placeholder column due_count
+  select(open_month, month_on_book, due_count)
+
+```
+
+```{r}
+
+# Join sta_sum column from denominator to the vintage table
+vintage <- vintage %>%
+  left_join(denominator, by = "open_month")
+vintage
+```
+
+```{r}
+# Initialize `due_count` column in the `vintage` table
+vintage <- vintage %>%
+  mutate(due_count = 0)
+
+# Outer loop: Iterate over months when accounts were opened
+for (j in -60:0) { 
+  bad_customers <- c() # Initialize an empty vector for bad customers
+  
+  # Inner loop: Time after the account was opened
+  for (i in 0:60) {
+    # Get IDs of bad customers for the current `open_month` (j) and `month_on_book` (i)
+    due <- df_cr %>%
+      filter(status == 1, month_on_book == i, open_month == j) %>%
+      pull(id)
+    
+    # Extend the list of bad customers (add non-duplicates using union)
+    bad_customers <- union(bad_customers, due)
+    
+    # Update the due_count in the `vintage` table
+    vintage <- vintage %>%
+      mutate(due_count = if_else(
+        month_on_book == i & open_month == j, length(bad_customers), due_count
+      ))
+  }
+}
+
+# Calculate the cumulative percentage of bad customers
+vintage <- vintage %>%
+  mutate(sta_rate = due_count / sta_sum)
+
+```
+
+```{r}
+# Transform to wide format
+vintage_wide <- vintage %>%
+  pivot_wider(
+    id_cols = open_month,
+    names_from = month_on_book,
+    values_from = sta_rate
+  )
+vintage_wide
+```
+
+```{r}
+# Replace 0 with NA for cleaner visualization
+vintage_wide_clean <- vintage_wide %>%
+  mutate(across(-open_month, ~ if_else(. == 0, NA_real_, .)))
+
+# Convert to long format for plotting
+vintage_long <- vintage_wide_clean %>%
+  pivot_longer(
+    cols = -open_month,
+    names_to = "month_on_book",
+    values_to = "sta_rate"
+  ) %>%
+  mutate(month_on_book = as.numeric(month_on_book)) # Ensure numeric for plotting
+
+# Plot the line chart
+ggplot(vintage_long, aes(x = month_on_book, y = sta_rate, group = open_month)) +
+  geom_line(alpha = 0.7) + # Add lines for each vintage
+  labs(
+    title = "Cumulative % of Bad Customers (> 60 Days Past Due)",
+    x = "Months on Books",
+    y = "Cumulative % > 60 Days Past Due"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none") + # Remove legend
+  scale_y_continuous(labels = scales::percent) + # Display y-axis as percentages
+  geom_vline(xintercept = c(20, 25, 30), linetype = "dashed", color = "red") # Add reference lines
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```         
+```
+
+## 5. Features Engineering
+
+## 6. Modelling
+
+### 6.1. Dimension reduction with PCA
+
+### 6.2. Dimension reduction with GA
+
+### 6.3. Using K-Means for noise elimination
+
+## 
+
+## 7. Conclusion
+
+## 8. Reference
+
+```{r}
+
+```

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img"><title>The longer an account is watched, the more often it has been late</title>
+<rect width="960" height="326" fill="#ffffff"/>
+<text x="24.0" y="38.0" font-size="22" text-anchor="start" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">The longer an account is watched, the more often it has been late</text>
+<text x="24.0" y="62.0" font-size="15" text-anchor="start" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">Share of accounts at least once 30 or more days late, by months in the data. Number of accounts in brackets</text>
+<text x="136.0" y="119.0" font-size="15" text-anchor="end" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">0–6</text>
+<path d="M150,103 H290.3 Q294.3,103 294.3,107 V121 Q294.3,125 290.3,125 H150 Z" fill="#f47230"/>
+<text x="304.3" y="119.0" font-size="15" text-anchor="start" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">5% (7,197)</text>
+<text x="136.0" y="163.0" font-size="15" text-anchor="end" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">7–12</text>
+<path d="M150,147 H487.4 Q491.4,147 491.4,151 V165 Q491.4,169 487.4,169 H150 Z" fill="#b8bec6"/>
+<text x="501.4" y="163.0" font-size="15" text-anchor="start" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">11% (6,970)</text>
+<text x="136.0" y="207.0" font-size="15" text-anchor="end" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">13–24</text>
+<path d="M150,191 H543.2 Q547.2,191 547.2,195 V209 Q547.2,213 543.2,213 H150 Z" fill="#b8bec6"/>
+<text x="557.2" y="207.0" font-size="15" text-anchor="start" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">13% (9,829)</text>
+<text x="136.0" y="251.0" font-size="15" text-anchor="end" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">25–36</text>
+<path d="M150,235 H538.7 Q542.7,235 542.7,239 V253 Q542.7,257 538.7,257 H150 Z" fill="#b8bec6"/>
+<text x="552.7" y="251.0" font-size="15" text-anchor="start" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">13% (6,240)</text>
+<text x="136.0" y="295.0" font-size="15" text-anchor="end" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">37–60</text>
+<path d="M150,279 H644.6 Q648.6,279 648.6,283 V297 Q648.6,301 644.6,301 H150 Z" fill="#f47230"/>
+<text x="658.6" y="295.0" font-size="15" text-anchor="start" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">17% (6,221)</text>
+<line x1="150" y1="92" x2="150" y2="312" stroke="#b8bec6"/></svg>

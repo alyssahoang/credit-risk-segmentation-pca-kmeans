@@ -1,0 +1,5 @@
+accounts,age,income_median,children,pensioner,higher_education,living_alone,years_employed,months_observed,late,segment,late_low,late_high,share
+8795,39.075,207000.0,0.6201,0.0017,0.854,0.0913,7.0049,21.2058,0.125,"Higher education, higher income",0.1141,0.1363,0.2412
+7327,40.3746,162000.0,0.143,0.0018,0.1807,0.7687,7.1448,18.8596,0.1243,"Single or separated, working",0.1127,0.1362,0.201
+14163,41.4957,157500.0,0.6287,0.0007,0.0014,0.0097,7.447,20.7563,0.1167,"Families, secondary education",0.109,0.1251,0.3885
+6172,59.6957,135000.0,0.0457,0.9906,0.1635,0.3064,8.4566,19.8636,0.1017,Pensioners,0.0902,0.1142,0.1693

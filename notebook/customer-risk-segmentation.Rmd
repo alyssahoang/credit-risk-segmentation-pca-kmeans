@@ -1,0 +1,1165 @@
+---
+title: "Customer Risk Profile Segmentation Using PCA and K-Means Clustering"
+output:
+  html_document: 
+    toc: true
+    toc_float: true
+    code_foding: hide
+    theme: cerulean
+    df_print: tibble
+    highlight: monochrome
+---
+
+------------------------------------------------------------------------
+
+**Customer Risk Profile Segmentation Using PCA and K-Means Clustering**
+
+**Author: Tram Anh Hoang**
+
+**Date: 2025-01-15**
+
+> **First version, kept for reference. Its risk labels are not supported by the data.** See the README and `check_segments.py`.
+
+# 1. Introduction
+
+This project aims to analyze credit risk behavior using unsupervised learning techniques, specifically PCA (Principal Component Analysis) and K-Means Clustering, to identify patterns in customer repayment behavior. By integrating application data with credit records, customers are grouped based on their financial, demographic, and repayment histories.
+
+### **Key Objectives**
+
+-   Segment customers based on financial and behavioral data.
+
+-   Reduce dimensionality with **PCA** to enhance interpretability.
+
+-   Identify high-risk groups with **K-Means clustering**.
+
+-   Provide **actionable insights** for credit risk management.
+
+# 2. About the Dataset
+
+### Data Source
+
+The dataset originates from [**Kaggle's Credit Card Dataset for Machine Learning**](https://www.kaggle.com/datasets/rikdifos/credit-card-approval-prediction/data). It consists of two primary files:
+
+1.  **credit_record.csv** (loan account repayment history)
+
+2.  **application_record.csv** (customer demographics and financial status)
+
+### Data Dictionary
+
+`credit_record.csv` contains loan accounts' credit records, while the `application_record.csv` contains appliers' features, such as gender, income. the detailed data explanation is here:
+
+| **credit_record.csv** |   |   |
+|------------------------|------------------------|------------------------|
+| Feature name | Explanation | Remarks |
+| `ID` | Client number |  |
+| `MONTHS_BALANCE` | Record month | The month of the extracted data is the starting point, backwards, 0 is the current month, -1 is the previous month, and so on |
+| `STATUS` | Status | 0: 1-29 days past due 1: 30-59 days past due 2: 60-89 days overdue 3: 90-119 days overdue 4: 120-149 days overdue 5: Overdue or bad debts, write-offs for more than 150 days C: paid off that month X: No loan for the month |
+
+| **application_record.csv** |   |   |
+|------------------------|------------------------|------------------------|
+| Feature name | Explanation | Remarks |
+| `ID` | Client number |  |
+| `CODE_GENDER` | Gender |  |
+| `FLAG_OWN_CAR` | Is there a car |  |
+| `FLAG_OWN_REALTY` | Is there a property |  |
+| `CNT_CHILDREN` | Number of children |  |
+| `AMT_INCOME_TOTAL` | Annual income |  |
+| `NAME_INCOME_TYPE` | Income category |  |
+| `NAME_EDUCATION_TYPE` | Education level |  |
+| `NAME_FAMILY_STATUS` | Marital status |  |
+| `NAME_HOUSING_TYPE` | Way of living |  |
+| `DAYS_BIRTH` | Birthday | Count backwards from current day (0), -1 means yesterday |
+| `DAYS_EMPLOYED` | Start date of employment | Count backwards from current day(0). If positive, it means the person currently unemployed. |
+| `FLAG_MOBIL` | Is there a mobile phone |  |
+| `FLAG_WORK_PHONE` | Is there a work phone |  |
+| `FLAG_PHONE` | Is there a phone |  |
+| `FLAG_EMAIL` | Is there an email |  |
+| `OCCUPATION_TYPE` | Occupation |  |
+| `CNT_FAM_MEMBERS` | Family size |  |
+
+------------------------------------------------------------------------
+
+# 3. Data Preparation
+
+```{r}
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+# Set the working directory
+
+swd <- "../data"
+setwd(swd)
+
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(tibble)
+library(readr)
+library(corrplot)
+library(data.table)
+library(lubridate)
+library(Hmisc)
+library(janitor)
+library(purrr)
+library(visdat)
+library(summarytools)
+library(factoextra)  
+library(cluster)     
+library(gridExtra) 
+library(plotly)
+library(clusterCrit)
+library(NbClust)
+library(fastDummies)
+library(DescTools)
+
+```
+
+```{r}
+# Load the datasets
+df_ar <- read.csv("application_record.csv", stringsAsFactors = FALSE)
+df_cr <- read.csv("credit_record.csv", stringsAsFactors = FALSE)
+```
+
+```{r}
+glimpse(df_ar)
+glimpse(df_cr)
+
+df_ar <- df_ar %>% clean_names()
+df_cr <- df_cr %>% clean_names()
+```
+
+## 3.1. Preprocessing & EDA in Application Record
+
+This stage prepared the dataset for further processing, ensuring data quality and completeness for feature engineering and PCA, involved cleaning and validating data for subsequent analysis.
+
+-   **Missing Values:**
+
+    -   **`occupation_type`** had 134,203 missing entries, replaced with `"Unknown"`.
+
+    -   Numeric columns with missing, infinite, or NaN values were filled with `0` for consistency.
+
+-   **Duplicate Records:**
+
+    -   **438,557 observations** were identified, with **47 duplicates** in the `ID` column.
+
+    -   Duplicate applications were resolved by retaining only the last entry for each ID.
+
+-   **Categorical Variable Distribution:**\
+    Bar plots for key categorical columns, such as `code_gender`, `name_income_type`, and `name_education_type`, revealed demographic and financial trends, such as a high percentage of female applicants and varying income categories.
+
+```{r}
+cat("Summary of Application Record:\n")
+print(summary(df_ar))
+
+cat("Structure of Application Record:\n")
+print(str(df_ar))
+```
+
+```{r}
+# Checking for missing values and empty strings in the application record dataset
+missing_values <- colSums(is.na(df_ar))
+cat("Missing values by column:\n")
+print(missing_values)
+
+# Checking for empty strings in character columns
+empty_strings <- sapply(df_ar, function(x) if(is.character(x)) sum(x == "") else 0)
+cat("Empty strings by column:\n")
+print(empty_strings)
+
+# Checking for duplicate rows
+duplicate_rows <- nrow(df_ar) - nrow(unique(df_ar))
+cat("Number of duplicate rows:", duplicate_rows, "\n")
+
+# Checking for distinct IDs
+unique_ids <- nrow(df_ar %>% distinct(id))
+cat("Number of distinct IDs in df_ar:", unique_ids, "\n")
+
+
+```
+
+```{r}
+df_ar <- df_ar %>%
+  mutate(across(where(is.numeric), ~ ifelse(is.na(.) | is.infinite(.) | is.nan(.), 0, .)))
+```
+
+```{r}
+#Handle Duplicated Applications
+
+duplicate_ids <- df_ar %>%
+  group_by(id) %>%
+  filter(n() > 1) %>% 
+  ungroup()
+num_duplicate_ids <- n_distinct(duplicate_ids$id)
+total_duplicate_rows <- nrow(duplicate_ids)
+cat("Number of duplicate IDs:", num_duplicate_ids, "\n")
+cat("Total duplicate rows:", total_duplicate_rows, "\n")
+print(duplicate_ids %>% arrange(id) %>% head())
+```
+
+Exact duplicates will be removed, and non-exact duplicates will be retained by the last occurrence of each ID
+
+```{r}
+# Retain the last occurrence of each ID
+df_ar <- df_ar %>%
+  group_by(id) %>%
+  slice_tail(n = 1) %>% # Keep the last row for each `id`
+  ungroup()
+
+cat("Rows after resolving duplicates (keeping last value):", nrow(df_ar), "\n")
+
+```
+
+```{r}
+# Fill empty strings in occupation_type with 'Unknown'
+df_ar<- df_ar %>%
+  mutate(occupation_type = ifelse(occupation_type == "", "Unknown", occupation_type))
+
+```
+
+Categorical Variable Distribution
+
+```{r}
+library(ggplot2)
+library(RColorBrewer)
+library(gridExtra)
+
+# Define categorical columns
+categorical_cols <- c("code_gender", "flag_own_car", "flag_own_realty", "cnt_children", 
+                      "name_income_type", "name_education_type", "name_family_status", 
+                      "name_housing_type", "occupation_type")
+
+# Define the color palette
+mypal <- brewer.pal(10, "Spectral")
+mycols <- mypal
+
+# Generate bar plots showing percentage distribution
+barplots <- lapply(seq_along(categorical_cols), function(i) {
+  ggplot(df_ar, aes_string(x = categorical_cols[i])) +
+    geom_bar(aes(y = (..count..) / sum(..count..)), fill = mycols[i %% length(mycols) + 1]) +
+    scale_y_continuous(labels = scales::percent) +
+    labs(title = paste("Distribution of", categorical_cols[i]), 
+         x = categorical_cols[i], y = "Percentage") +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(size = 6),      
+      axis.title = element_text(size = 6),      
+      axis.text = element_text(size = 5),
+      axis.text.x = element_text(angle = 45, hjust = 1)
+    )
+})
+```
+
+```{r}
+# Arrange plots in a grid
+grid.arrange(grobs = barplots, ncol = 3)
+```
+
+**Observations:**
+
+-   **Asset Ownership:** The majority of applicants own real estate (over 60%), while car ownership is significantly lower, indicating varying levels of asset wealth.
+
+-   **Income Sources:** Pensioners and employed individuals dominate the income categories, suggesting a mix of financial stability and dependency on steady income streams.
+
+-   **Education and Family Status:** Most applicants have higher or specialized secondary education, and the majority are married, indicating a financially responsible demographic.
+
+-   **Occupation Diversity:** Labor-intensive roles, such as cleaning staff and laborers, have notable representation, suggesting potential risk variation across occupational groups.
+
+## 3.2. Preprocessing & EDA in Credit Record
+
+The preprocessing and exploratory data analysis of the credit record dataset revealed key patterns and challenges in understanding delinquency behavior.
+
+-   **Data Overview:**\
+    The dataset is highly imbalanced, with most accounts classified as **current (C)** or having no loan activity (X). Delinquencies (statuses 1–5) are rare, contributing to a right-skewed distribution.
+
+-   **Temporal Trends:**\
+    Analysis of **MONTHS_BALANCE** indicates a steady rise in account activity closer to the observation end date (month 0). Most delinquent behavior is concentrated within the first 20 months, after which it stabilizes.
+
+-   **Outliers and Risk Profiles:**\
+    Significant outliers in **sta_rate** represent accounts with consistently poor repayment behavior. These outliers are critical in identifying high-risk customers and cannot be removed, as they provide valuable insights into delinquency patterns.
+
+```{r}
+cat("Summary of Credit Record:\n")
+print(summary(df_cr))
+
+cat("Structure of Credit Record:\n")
+print(str(df_cr))
+```
+
+```{r}
+statusplot<-ggplot(df_cr, aes(x = status)) +
+  geom_bar(fill = "skyblue") +
+  labs(title = "Count of status", x = "status", y = "Count") +
+  theme_minimal()
+# Plot count of MONTHS_BALANCE
+months_blance_plot<-ggplot(df_cr, aes(x = months_balance)) +
+  geom_bar(fill = "lightgreen") +
+  labs(title = "Count of MONTHS_BALANCE", x = "MONTHS_BALANCE", y = "Count") +
+  theme_minimal()
+# Plot count of STATUS grouped by MONTHS_BALANCE
+status_by_mb_plot<-ggplot(df_cr, aes(x = status, fill = factor(months_balance))) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "Count of STATUS by MONTHS_BALANCE",
+    x = "STATUS",
+    y = "Count",
+    fill = "MONTHS_BALANCE"
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+grid.arrange(grobs = list(statusplot, months_blance_plot), ncol = 2)
+```
+
+The **sta_rate** boxplot highlights significant outliers with high delinquency rates, representing accounts that consistently exhibit poor repayment behavior. The distribution of **sta_rate** is right-skewed, emphasizing that while most customers maintain low delinquency rates, there is a small subset of high-risk accounts.
+
+```{r}
+print(status_by_mb_plot)
+```
+
+Most delinquent behavior occurs in earlier observation windows, evidenced by the steep rise in delinquent accounts within the first 20 months, plateauing beyond this period. The credit_record dataset is highly imbalanced, with delinquencies (1 to 5) being rare compared to on-time payments and paid-off accounts.
+
+```{r}
+# Calculations of observation window and delinquency rate
+pivot_tb1 <- df_cr %>%
+  group_by(id) %>%
+  summarise(
+    open_month = min(months_balance), # Earliest month (loan granted)
+    end_month = max(months_balance), # Latest month (loan observed)
+    window = end_month - open_month, # Observation window
+    total_months = n(), # Total months the account was active
+    delinquent_months = sum(status %in% c("1", "2", "3", "4", "5")), # Count of delinquent months
+    sta_rate = delinquent_months / total_months # Delinquency rate
+  ) %>%
+  ungroup() 
+
+# Detect outliers using the IQR method
+iqr <- IQR(pivot_tb1$sta_rate)
+lower_bound <- quantile(pivot_tb1$sta_rate, 0.25) - 1.5 * iqr
+upper_bound <- quantile(pivot_tb1$sta_rate, 0.75) + 1.5 * iqr
+outliers <- pivot_tb1 %>% filter(sta_rate < lower_bound | sta_rate > upper_bound)
+
+#Display summary and number of outliers
+summary(pivot_tb1$sta_rate)
+cat("Number of outliers:", nrow(outliers), "\n")
+```
+
+```{r}
+# Initialize an empty vector for storing ratios
+ratios <- c()
+
+# Loop through the range (0 to 60)
+for (i in 0:60) {
+  # Calculate the ratio: accounts with `window < i` divided by total unique IDs
+  ratio <- nrow(pivot_tb1 %>% filter(window < i)) / n_distinct(pivot_tb1$id)
+  # Append the ratio to the vector
+  ratios <- c(ratios, ratio)
+}
+
+# Convert ratios to a data frame for plotting
+ratio_df <- data.frame(
+  observe_window = 0:60,
+  account_ratio = ratios
+)
+
+
+window<-ggplot(ratio_df, aes(x = observe_window, y = account_ratio)) +
+  geom_line() +
+  labs(
+    title = "Window Analysis",
+    x = "Observe Window",
+    y = "Account Ratio"
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+
+# Merge with df_cr
+df_cr2 <- df_cr %>%
+  left_join(pivot_tb1, by = "id") 
+
+calculate_observe <- function(credit, status_condition) {
+  # Total unique IDs
+  id_sum <- credit %>% pull(id) %>% n_distinct()
+  
+  # Create a binary status column based on the given condition
+  credit <- credit %>%
+    mutate(status = if_else(eval(parse(text = status_condition)), 1, 0),
+           month_on_book = months_balance - open_month)
+  
+  # Calculate the first delinquency month for each customer
+  minagg <- credit %>%
+    filter(status == 1) %>%
+    group_by(id) %>%
+    summarise(month_on_book = min(month_on_book), .groups = "drop")
+  
+  # Initialize a data frame for cumulative rate calculation
+  obslst <- tibble(month_on_book = 0:60, rate = NA_real_)
+  lst <- character()  # To track cumulative bad customers
+  
+  # Loop through months to calculate cumulative rate
+  for (i in 0:60) {
+    due <- minagg %>%
+      filter(month_on_book == i) %>%
+      pull(id)
+    lst <- union(lst, due)  # Add unique IDs to the cumulative list
+    obslst <- obslst %>%
+      mutate(rate = if_else(month_on_book == i, length(lst) / id_sum, rate))
+  }
+  
+  return(obslst$rate)
+}
+
+# Define the status conditions and calculate the observation windows
+command0 <- "status %in% c('0', '1', '2', '3', '4', '5')"
+morethan1 <- calculate_observe(df_cr2, command0)
+
+command30 <- "status %in% c('1', '2', '3', '4', '5')"
+morethan30 <- calculate_observe(df_cr2, command30)
+
+command60 <- "status %in% c('2', '3', '4', '5')"
+morethan60 <- calculate_observe(df_cr2, command60)
+
+command90 <- "status %in% c('3', '4', '5')"
+morethan90 <- calculate_observe(df_cr2, command90)
+
+command120 <- "status %in% c('4', '5')"
+morethan120 <- calculate_observe(df_cr2, command120)
+
+command150 <- "status == '5'"
+morethan150 <- calculate_observe(df_cr2, command150)
+
+# Combine results into a data frame
+obslst <- tibble(
+  `Past Due > 30 Days` = morethan30,
+  `Past Due > 60 Days` = morethan60,
+  `Past Due > 90 Days` = morethan90,
+  `Past Due > 120 Days` = morethan120,
+  `Past Due > 150 Days` = morethan150
+)
+
+# Plot the cumulative percentage of bad customers
+obslst <- obslst %>%
+  mutate(Months_On_Books = 0:60) %>%
+  pivot_longer(cols = -Months_On_Books, names_to = "Category", values_to = "Rate")
+
+badcustomer_plot<-ggplot(obslst, aes(x = Months_On_Books, y = Rate, color = Category)) +
+  geom_line() +
+  labs(
+    title = "Cumulative % of Bad Customers Analysis",
+    x = "Months on Books",
+    y = "Cumulative %"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "right") +
+  scale_y_continuous(labels = scales::percent)
+```
+
+```{r}
+# Function to calculate bad customer rate
+calculate_rate <- function(pivot_tb1, df_cr_2, status_condition) {
+
+  df_cr_2 <- df_cr_2 %>%
+    mutate(status = if_else(eval(parse(text = status_condition)), 1, 0))
+  
+
+  sumagg <- df_cr_2 %>%
+    group_by(id) %>%
+    summarise(status = sum(status), .groups = "drop")
+  
+
+  pivot_tb1 <- pivot_tb1 %>%
+    left_join(sumagg, by = "id") %>%
+    mutate(status = if_else(status > 1, 1, status)) # Cap status at 1
+  
+  # Calculate the bad customer rate
+  rate <- sum(pivot_tb1$status, na.rm = TRUE) / nrow(pivot_tb1)
+  
+  return(round(rate, 5))
+}
+
+# Define the commands and calculate bad customer rates
+command1 <- "status %in% c('0', '1', '2', '3', '4', '5')"
+morethan1 <- calculate_rate(pivot_tb1, df_cr, command1)
+
+command30 <- "status %in% c('1', '2', '3', '4', '5')"
+morethan30 <- calculate_rate(pivot_tb1, df_cr, command30)
+
+command60 <- "status %in% c('2', '3', '4', '5')"
+morethan60 <- calculate_rate(pivot_tb1, df_cr, command60)
+
+command90 <- "status %in% c('3', '4', '5')"
+morethan90 <- calculate_rate(pivot_tb1, df_cr, command90)
+
+command120 <- "status %in% c('4', '5')"
+morethan120 <- calculate_rate(pivot_tb1, df_cr, command120)
+
+command150 <- "status == '5'"
+morethan150 <- calculate_rate(pivot_tb1, df_cr, command150)
+
+```
+
+```{r}
+# Create the summary data frame
+summary_dt <- tibble(
+  situation = c(
+    "Past Due More Than 1 Day",
+    "Past Due More Than 30 Days",
+    "Past Due More Than 60 Days",
+    "Past Due More Than 90 Days",
+    "Past Due More Than 120 Days",
+    "Past Due More Than 150 Days"
+  ),
+  bad_customer_ratio = c(
+    morethan1,
+    morethan30,
+    morethan60,
+    morethan90,
+    morethan120,
+    morethan150
+  )
+)
+```
+
+```{r}
+grid.arrange(grobs = list(window, badcustomer_plot), ncol = 1)
+```
+
+```{r}
+# Display the summary
+print(summary_dt)
+```
+
+**Observations:**
+
+The observed delinquency patterns provide valuable behavioral insights for customer profiling and risk segmentation. The high prevalence of **minor delinquencies (30–60 days overdue)** within the **first 10–20 months** suggests that early repayment behavior is a critical indicator of future risk. Customers who struggle with payments during this period may face financial instability or lack effective financial management, making them potential high-risk profiles.
+
+The rarity of **severe delinquencies (\>150 days past due)**, affecting only **0.4% of accounts**, highlights that extreme defaults are outliers but represent significant financial risks. Profiling such customers can help institutions identify and target interventions for a small but impactful group.
+
+Additionally, the stable long-term repayment patterns of most customers reflect a reliable base that may require less intensive monitoring. This analysis supports domain knowledge for customer profiling in the clustering phase.
+
+# 4. Dimensionality Reduction with PCA
+
+## 4.1. Data Validation
+
+The dataset, after merging demographic, financial, and behavioral characteristics, consists of **36,457 rows and 24 columns**. This step aims to simplify the **high-dimensional data** using Principal Component Analysis (PCA), retaining meaningful variability while identifying key contributing variables, detecting outliers, and enabling segmentation into meaningful clusters.
+
+Given the dataset's structure, which includes both **numerical and categorical variables**, careful preprocessing was necessary to ensure consistency and interpretability. Feature selection, encoding, and scaling were performed to handle variability and the categorical attributes such as **`name_income_type`** and **`name_family_status`**. Missing values in critical variables, including **`sta_rate`**, **`delinquent_months`**, and **`window`**, were replaced with zeros to maintain data integrity.
+
+The cleaned and processed dataset was saved for further modeling, ensuring no missing values remained and all variables were prepared for dimensionality reduction.
+
+```{r}
+#Merge Data to prepare for clustering
+merged_data <- df_ar %>%
+  inner_join(pivot_tb1, by = "id")
+
+# Verify the structure and completeness of the merged data
+cat("Structure of merged data:\n")
+str(merged_data)
+
+cat("Summary of merged data:\n")
+summary(merged_data)
+
+# Handling any missing values after the join
+merged_data <- merged_data %>%
+  mutate(
+    sta_rate = ifelse(is.na(sta_rate), 0, sta_rate),
+    delinquent_months = ifelse(is.na(delinquent_months), 0, delinquent_months),
+    window = ifelse(is.na(window), 0, window)
+  )
+```
+
+```{r}
+# Confirm no missing values remain
+cat("Missing values in merged data:\n")
+colSums(is.na(merged_data))
+# Save the cleaned merged dataset for further modeling
+write.csv(merged_data, "merged_data.csv", row.names = FALSE)
+cat("Merged data saved to 'merged_data.csv' for further analysis.")
+```
+
+## 4.2. Feature Engineering
+
+Feature engineering was conducted to eliminate redundant and low-variance variables, ensuring that PCA would focus on meaningful variability:
+
+-   **Scaling:** Numeric variables were standardized to ensure comparability.
+
+-   **One-Hot Encoding:** Categorical variables were encoded to handle non-numeric data appropriately.
+
+-   **Redundant Features:** Variables like **`id`** and binary flags (**`flag_mobil`**, **`flag_phone`**) were excluded due to low variance. Highly correlated variables like **`cnt_children` and `cnt_fam_members`** and **`window` and `total_months`** were analyzed to retain only one representative feature.
+
+A **correlation matrix** was employed to identify relationships between variables. For example:
+
+-   **Strong correlations** between family size-related variables (**`cnt_children` and `cnt_fam_members`**) indicated redundancy.
+
+-   **Weak correlations** between **`amt_income_total`** and delinquency measures (**`sta_rate`**, **`delinquent_months`**) showed income alone is a poor predictor of delinquency risk.
+
+-   **Negative correlations** of **`days_birth` (age)** and **`days_employed` (employment duration)** with delinquency measures highlighted the stability of older, longer-employed individuals.
+
+This step ensured that the dataset retained relevant features for dimensionality reduction.
+
+```{r}
+# Select numeric columns and exclude specific ones
+
+categorical_data <- c("code_gender", "flag_own_car", "flag_own_realty", 
+                      "name_income_type", "name_education_type", "name_family_status", 
+                      "name_housing_type", "occupation_type")
+
+excluded_columns <- c("id","flag_phone", "flag_work_phone", "flag_mobil","flag_email")
+numeric_data <- merged_data %>%
+  select(where(is.numeric)) %>%
+  select(-all_of(excluded_columns))
+```
+
+```{r}
+cor.matrix <- cor(numeric_data, method = c("spearman"))
+cor_matrixplot<-corrplot(cor.matrix, type = "lower", order = "hclust", tl.col = "black", tl.cex = 0.5)
+```
+
+```{r}
+#Feature Selection
+selected_df <- merged_data %>%
+  select(-id, -flag_mobil, -flag_work_phone, -flag_phone, -flag_email,-open_month,-end_month, - total_months) 
+str(selected_df)
+```
+
+```{r}
+# Separate Numeric and Categorical Columns
+numeric_columns <- names(selected_df)[sapply(selected_df, is.numeric)]
+categorical_columns <- names(selected_df)[sapply(selected_df, is.character)]
+
+cat("Numeric Columns:\n")
+print(numeric_columns)
+cat("\nCategorical Columns:\n")
+print(categorical_columns)
+```
+
+```{r}
+#Handle Categorical Variables with One-Hot Encoding
+encoded_data <- dummy_cols(selected_df,
+                           select_columns = categorical_columns,
+                           remove_first_dummy = TRUE,  # Avoid multicollinearity
+                           remove_selected_columns = TRUE)  # Drop original columns
+head(encoded_data)
+
+```
+
+Numeric and categorical variables were separated to ensure appropriate preprocessing, including scaling and encoding.
+
+```{r}
+#Normalize Numerical Variables
+numerical_columns <- encoded_data %>%
+  select_if(is.numeric)
+
+# Scale numerical columns
+scaled_numerical <- as.data.frame(scale(numerical_columns))
+
+# Replace original numerical data with scaled data
+final_data <- cbind(scaled_numerical, encoded_data %>% select(-all_of(names(numerical_columns))))
+
+```
+
+## 4.2. PCA Implementation
+
+PCA was performed on the preprocessed dataset to reduce dimensionality while preserving critical information:
+
+-   The first **principal component (PC1)** explained **9.1%** of the variance, followed by **PC2** with **5.1%**. Together, the first **10 components** accounted for approximately **45% of the variability**, with diminishing returns observed in subsequent components.
+
+-   A **scree plot** revealed an "elbow" at the 10th component, confirming that most meaningful variability is captured within the first 10 components.
+
+```{r perform PCA, echo=FALSE}
+# Perform PCA
+pca_result <- prcomp(final_data, center = TRUE, scale. = TRUE)
+```
+
+```{r}
+# Calculate cumulative explained variance
+explained_variance <- cumsum(pca_result$sdev^2 / sum(pca_result$sdev^2))
+cat("Cumulative Explained Variance:\n")
+print(explained_variance)
+```
+
+The first principal component (PC1) explained 9.1% of the variance, followed by PC2 with 5.2%. The first 10 components accounted for \~45% of the variability, with diminishing returns observed in subsequent components.
+
+```{r}
+# Scree Plot
+fviz_eig(pca_result, addlabels = TRUE, ylim = c(0, 10))
+```
+
+The scree plot showed a gradual decline, with an "elbow" around the 10th component. PCA compresses the dataset into fewer dimensions, making it easier to interpret while maintaining variability. The scree plot confirms that the first 10 components capture most of the significant information.
+
+```{r}
+# Visualize the contributions of variables to principal components
+fviz_pca_var(
+  pca_result,
+  col.var = "contrib",  # Color by contribution percentage
+  gradient.cols = c("white", "blue", "red"),
+  repel = TRUE,
+  labelsize = 3,
+  title = "Top Variable Contributions to Principal Components"
+)
+```
+
+**Top Contributing Variables:**
+
+-   **PC1**: Influenced by **`cnt_children`**, **`cnt_fam_members`**, and **`name_income_type_Pensioner`**, representing family size and household demographics.
+
+-   **PC2**: Driven by **`days_birth` (age)** and **`name_income_type_Pensioner`**, capturing age and financial characteristics.
+
+```{r}
+#3D Visualization of Variable Contributions
+contrib <- as.data.frame(pca_result$rotation[, 1:3])  # Contributions for the first 3 PCs
+contrib$Variable <- rownames(pca_result$rotation)
+contrib$magnitude <- sqrt(contrib$PC1^2 + contrib$PC2^2 + contrib$PC3^2) 
+# 3D Scatterplot for Variable Contributions
+plot_ly(
+  contrib,
+  x = ~PC1,
+  y = ~PC2,
+  z = ~PC3,
+  text = ~Variable,  # Hover text
+  type = "scatter3d",
+  mode = "markers+text",
+  color = ~magnitude,
+  colors = c("white", "blue", "red"),
+  labelsize = 3,
+  marker = list(size = 6, opacity = 0.8)
+) %>%
+  layout(
+    title = "3D Variable Contributions to Principal Components",
+    scene = list(
+      xaxis = list(title = "Principal Component 1"),
+      yaxis = list(title = "Principal Component 2"),
+      zaxis = list(title = "Principal Component 3")
+    )
+  )
+```
+
+**Conclusion**
+
+This phase established a robust foundation for segmentation by reducing dimensionality and enhancing interpretability. The cleaned, encoded, and scaled dataset, combined with PCA, enables effective clustering in subsequent analysis while maintaining the variability needed to identify meaningful customer profiles. This step is crucial for creating accurate, data-driven risk segmentation.
+
+# 5. KMeans Clustering
+
+Clustering involves dividing objects into groups (or clusters) based on their similarity. Various algorithms have been developed to perform clustering automatically, with K-Means being one of the most popular methods. **K-Means** is a straightforward algorithm that partitions data into clusters by minimizing the distance between points and their respective cluster centers, known as centroids.
+
+## 5.1. Optimal K Selection
+
+The objective of this section was to determine the optimal number of clusters (K) for the dataset by leveraging multiple cluster validation techniques. The results were derived from the following methods:
+
+**Elbow Method**:
+
+The Elbow Method evaluates the total within-cluster sum of squares (WCSS) as `K` increases. WCSS measures the compactness of clusters; lower values indicate tighter clusters.
+
+```{r}
+pca_scores <- as.data.frame(pca_result$x)
+pca_data <- pca_scores[, 1:3]  # Use the first three principal components
+set.seed(123) 
+#reduce sample to 20% of dataset
+sampled_data <- pca_data[sample(nrow(pca_data), size = 0.2 * nrow(pca_data)), ] 
+```
+
+```{r}
+#Elbow Method
+cat("\n Elbow Method\n")
+# Calculate WCSS for a range of K
+wcss <- sapply(1:10, function(k) {
+  kmeans(sampled_data, centers = k, nstart = 10)$tot.withinss
+})
+```
+
+```{r}
+# Plot Elbow Curve
+plot(1:10, wcss, type = "b", pch = 19, col = "blue",
+     xlab = "Number of Clusters (K)", ylab = "WCSS",
+     main = "Elbow Method for Optimal K")
+```
+
+The "elbow" is around K=4, where the rate of decrease in WCSS significantly slows down. This indicates K=4 as the optimal number of clusters, balancing model simplicity and data compactness.
+
+**Calinski-Harabasz Index**
+
+Calinski-Harabasz Index evaluates clustering quality based on the ratio of between-cluster dispersion to within-cluster dispersion. Higher values indicate better-defined clusters.
+
+```{r}
+library(fpc)
+#Calinski-Harabasz Index
+cat("\n Calinski-Harabasz Index\n")
+# Calculate Calinski-Harabasz scores for a range of K
+ch_scores <- sapply(2:10, function(k) {
+  chkmeans_sampled <- kmeans(sampled_data, centers = k, nstart = 10)
+  calinhara(sampled_data, chkmeans_sampled$cluster)
+})
+```
+
+```{r}
+
+# Plot Calinski-Harabasz scores
+plot(2:10, ch_scores, type = "b", pch = 19, col = "red",
+     xlab = "Number of Clusters (K)", ylab = "Calinski-Harabasz Score",
+     main = "Calinski-Harabasz Index for Optimal K")
+```
+
+The Calinski-Harabasz index peaks at K = 4, indicating the maximum separation between clusters while maintaining compactness. This further validates K = 4 as the optimal number of clusters for the dataset.
+
+**Conclusion**:
+
+Based on the Elbow Method and Calinski-Harabasz Index **K = 4** is consistently identified as the optimal number of clusters. This choice ensures a balance between compactness, separation, and computational efficiency.
+
+```{r}
+set.seed(123) 
+opt <- 4 # Optimal number of clusters
+kmeans_sampled <- kmeans(sampled_data, centers = opt, nstart = 25) 
+```
+
+```{r}
+# Visualize the clustering result
+plot_kmeans_sampled <- fviz_cluster(
+  kmeans_sampled, 
+  data = sampled_data,  # Use the sampled PCA-reduced data
+  geom = "point",       # Scatter plot for clusters
+  ellipse.type = "convex", # Convex hulls for clusters
+  palette = "jco",         # Color palette
+  ggtheme = theme_minimal(), # Minimal theme
+  main = "Clustering on Sampled PCA-Reduced Data (k = 4)" # Title
+)
+
+# Print the plot
+print(plot_kmeans_sampled)
+```
+
+```{r}
+library(plotly)
+
+# Create a 3D scatterplot
+fig <- plot_ly() %>%
+  # Add data points for clusters
+  add_trace(
+    x = sampled_data[, 1],  # First principal component
+    y = sampled_data[, 2],  # Second principal component
+    z = sampled_data[, 3],  # Third principal component
+    color = as.factor(kmeans_sampled$cluster),  # Cluster assignments
+    type = "scatter3d",
+    mode = "markers",
+    marker = list(size = 5, opacity = 0.8)
+  ) %>%
+  # Add plot layout and axis labels
+  layout(
+    title = "3D Clustering on PCA-Reduced Sampled Data (k = 4)",
+    scene = list(
+      xaxis = list(title = "PC1"),
+      yaxis = list(title = "PC2"),
+      zaxis = list(title = "PC3")
+    )
+  )
+
+# Display the 3D scatterplot
+fig
+
+```
+
+**Cluster Distribution and Separation:** Clusters exhibit clear boundaries, with some overlap, particularly between Cluster 1 (blue) and Cluster 2 (yellow), as well as between Cluster 1 (blue) and Cluster 3 (gray). Cluster 4 (red) is the most distinct, with minimal overlap, suggesting a group with unique characteristics.
+
+## 5.2. Model Evaluation by **Silhouette**
+
+‘silhouette value’ is used to check the quality of clusters. It is a measure of how similar an object is to its own cluster and how far it is to other clusters. It takes the values between -1 and 1. If it is close to 1, it means that the observations in a cluster is well fitted. In other words, the value of average silhouette width must be between -1 and 1; therefore, the result closer to 1 implies high clustering quality and the value for silhouette width for this experiment is 0.48 which means the dataset is proper for cluster analysis.
+
+The Silhouette Analysis evaluates how well-separated clusters are by measuring the similarity of points within the same cluster and their dissimilarity to points in other clusters. The silhouette width ranges from -1 to 1 with the optimal K corresponds to the highest average silhouette width.
+
+-   Values close to 1 indicate well-separated clusters.
+
+-   Values near 0 suggest overlapping clusters.
+
+-   Negative values indicate points in the wrong cluster.
+
+```{r}
+# Compute silhouette scores on sampled_data
+silhouette_sampled <- silhouette(kmeans_sampled$cluster, dist(sampled_data))
+
+# Calculate the average silhouette width
+avg_silhouette <- mean(silhouette_sampled[, "sil_width"])
+
+# Visualize silhouette scores with the average silhouette value in the title
+fviz_silhouette(silhouette_sampled) +
+  labs(
+    title = paste0("Silhouette Analysis for Sampled Data (k = 4, Avg. Silhouette = ", 
+                   round(avg_silhouette, 3), ")"),
+    x = "Clusters",
+    y = "Silhouette Width"
+  ) +
+  theme_minimal()
+```
+
+**Key Insights from Silhouette Analysis**
+
+-   **Overall Cluster Quality**: The average silhouette widths range from 0.29 (revised Cluster 3) to 0.60 (revised Cluster 4), indicating moderate-to-good clustering quality. Cluster 4 remains the most distinct and well-defined cluster.
+
+-   **Cluster Cohesion and Separation**:
+
+    -   **Cluster 2**: The largest cluster, with a moderate silhouette score of 0.45, shows fairly cohesive grouping but some overlap with neighboring clusters.
+
+    -   **Cluster 3**: The lowest silhouette score (0.29) indicates significant overlap or misclassification, suggesting a need for further investigation.
+
+-   **Cluster Size**:
+
+    -   **Cluster 2**: Dominates in size (2,802 points).
+
+    -   **Cluster 4**: The smallest (1,213 points), with the highest silhouette score, likely indicating distinct subgroups.
+
+# 6. Cluster Profiling
+
+In this section, Cluster profiling involves **three key steps** to understand the characteristics and risk levels of each segment:
+
+1.  **Assigning Clusters** – Customers are labeled based on the K-means clustering results, linking cluster IDs back to the original dataset.
+
+2.  **Feature Analysis** – Key demographic, financial, and behavioral attributes (e.g., income, employment, delinquency) are examined. Categorical distributions are visualized with bar plots, and numerical variables are analyzed using boxplots.
+
+3.  **Risk Assessment** – Average delinquency and stability metrics are evaluated to differentiate high-risk from low-risk clusters.
+
+### Assigning Clusters
+
+```{r}
+
+# Assign clusters to the original data based on the centroids
+assign_clusters <- function(data, centroids) {
+  apply(data, 1, function(row) {
+    distances <- colSums((t(centroids) - row)^2)
+    return(which.min(distances))
+  })
+}
+
+# Use the function to assign clusters
+original_clusters <- assign_clusters(pca_data[, 1:3], kmeans_sampled$centers)
+
+# Add cluster labels to the original data
+pca_data <- data.frame(pca_data, Cluster = as.factor(original_clusters))
+```
+
+```{r}
+merged_data$Cluster <- as.factor(pca_data$Cluster)
+
+profiling<- merged_data %>%
+  mutate(
+    years_birth = -days_birth / 365,  # Convert days to years
+  ) %>% 
+  mutate(
+    own_car = if_else(flag_own_car == "Y", 1, 0),
+    own_realty = if_else(flag_own_realty == "Y", 1, 0)
+  ) %>%
+  
+  mutate(
+    # Calculate employment years for individuals actively working (negative days_employed)
+    employment_years = if_else(days_employed < 0, abs(days_employed / 365), 0),
+    # Calculate unemployment years for individuals not actively working (positive days_employed)
+    unemployment_years = if_else(days_employed > 0, abs(days_employed) / 365, 0)
+  ) %>% 
+  # Create Dependency Ratio
+  mutate(dependency_ratio = if_else(cnt_fam_members == 0, 0, cnt_children / cnt_fam_members)) %>%  # Avoid division by zero
+  
+  # Create Income per Family Member
+  mutate(income_per_member = amt_income_total / cnt_fam_members) %>%  # Assumes cnt_fam_members > 0, handled earlier
+  select(
+    -flag_mobil, -flag_work_phone, -flag_phone, -flag_email, -open_month, -end_month, -total_months, -days_birth,-days_employed,-flag_own_car,-flag_own_realty       
+  )
+```
+
+```{r}
+head(profiling)
+str(profiling)
+```
+
+```         
+```
+
+```{r}
+#Plot distribution of each cluster by categorical variables
+# Define categorical and numerical variables
+# Define the color palette
+mypal <- brewer.pal(10, "Spectral")
+mycols <- mypal
+
+categorical_vars <- c("own_car", "own_realty", "name_income_type", "name_education_type", "name_family_status")
+numerical_vars <- c("years_birth", "amt_income_total", "dependency_ratio", "income_per_member", "employment_years")
+
+# Generate bar plots for categorical variables
+categorical_plots <- list()
+
+for (cat_var in categorical_vars) {
+  p <- profiling %>%
+    group_by(Cluster, !!sym(cat_var)) %>%
+    summarise(Count = n(), .groups = "drop") %>%
+    mutate(
+      Total = sum(Count),
+      Percentage = Count / Total * 100
+    ) %>%
+    ggplot(aes(x = Cluster, y = Percentage, fill = !!sym(cat_var))) +
+    geom_bar(stat = "identity", position = "stack") +
+    labs(
+      title = paste("Distribution of", cat_var, "by Cluster"),
+      x = "Cluster",
+      y = "Percentage",
+      fill = cat_var
+    ) +
+    scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(size = 5),
+      axis.title = element_text(size = 5),
+      axis.text = element_text(size = 5),
+      legend.title = element_text(size = 5),
+      legend.text = element_text(size = 5),
+      legend.key.size = unit(0.4, "cm")
+    )
+  categorical_plots[[cat_var]] <- p
+}
+
+# Generate boxplots for numerical variables
+numerical_plots <- list()
+
+for (num_var in numerical_vars) {
+  p <- profiling %>%
+    ggplot(aes(x = Cluster, y = !!sym(num_var), fill = Cluster)) +
+    geom_boxplot(outlier.color = "red", outlier.shape = 1) +
+    labs(
+      title = paste("Boxplot of", num_var, "by Cluster"),
+      x = "Cluster",
+      y = num_var
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(size = 5),
+      axis.title = element_text(size = 5),
+      axis.text = element_text(size = 5),
+      legend.title = element_text(size = 5),
+      legend.text = element_text(size = 5),
+      legend.key.size = unit(0.4, "cm")
+    )
+  numerical_plots[[num_var]] <- p
+}
+```
+
+```{r}
+# Display the categorical plots using grid.arrange
+grid.arrange(grobs = categorical_plots, ncol = 3)
+
+# Display the numerical plots using grid.arrange
+grid.arrange(grobs = numerical_plots, ncol = 3)
+
+```
+
+```{r}
+# Risk Analysis: Calculate Avg_Delinquency_Months and Avg_STA_Rate
+risk_metrics <- profiling %>%
+  group_by(Cluster) %>%
+  summarise(
+    Avg_Delinquency_Months = mean(delinquent_months, na.rm = TRUE),
+    Avg_STA_Rate = mean(sta_rate, na.rm = TRUE),
+    .groups = "drop"  # Correct use of summarize with .groups parameter
+  )
+
+# Dual-axis plot: Bar for Avg_Delinquency_Months and Line for Avg_STA_Rate
+riskplot<-ggplot(risk_metrics, aes(x = Cluster)) +
+  geom_bar(
+    aes(y = Avg_Delinquency_Months, fill = Cluster), 
+    stat = "identity", 
+    position = "dodge", 
+    alpha = 0.8
+  ) +
+  geom_line(
+    aes(y = Avg_STA_Rate * max(Avg_Delinquency_Months), group = 1), 
+    color = "red", 
+    size = 1.2
+  ) +
+  geom_point(
+    aes(y = Avg_STA_Rate * max(Avg_Delinquency_Months)), 
+    color = "red", 
+    size = 3
+  ) +
+  geom_text(
+    aes(
+      y = Avg_STA_Rate * max(Avg_Delinquency_Months), 
+      label = scales::percent(Avg_STA_Rate, accuracy = 0.1)
+    ),
+    color = "red", 
+    vjust = -0.5, 
+    size = 3.5
+  ) +
+  scale_y_continuous(
+    name = "Average Delinquency Months",
+    sec.axis = sec_axis(~ . / max(risk_metrics$Avg_Delinquency_Months), name = "Average STA Rate", labels = scales::percent)
+  ) +
+  labs(
+    title = "Risk Analysis Across Clusters",
+    x = "Cluster",
+    fill = "Cluster"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.title.y = element_text(color = "blue"),
+    axis.text.y = element_text(color = "blue"),
+    axis.title.y.right = element_text(color = "red"),
+    axis.text.y.right = element_text(color = "red")
+  )
+```
+
+```{r}
+print(riskplot)
+```
+
+### Insights and Recommendation
+
+The cluster profiling reveals significant differences in demographic, financial, and behavioral attributes across the four identified clusters, each presenting unique characteristics and insights.
+
+-   **Cluster 1 (38%)**: This is the **largest cluster**, consisting of individuals predominantly employed as "Cleaning staff," "Laborers," and "Cooking staff," with most having "Secondary/special secondary education." Financially, it includes the highest proportion of working individuals with predominantly low-to-moderate income levels. Behavioral patterns reveal higher delinquency months and dependency ratios, reflecting significant financial instability.
+
+-   **Cluster 2 (24%)**: Identified as the **moderate-risk cluster**, it has a more balanced gender distribution but remains slightly female-dominant. This cluster has a higher representation of "Core staff" and "Sales staff." Members have diverse education levels, including "Higher education" and "Incomplete higher education." Although income levels vary, higher dependency ratios and moderate delinquency rates indicate some financial stress. Targeted strategies to reduce dependency ratios and improve financial management are crucial for this group.
+
+-   **Cluster 3 (20%)**: This is the **highest-risk cluster**, comprising mostly younger individuals (average age: 34) early in their careers with shorter employment durations (\~4 years). Members have below-average incomes, limited asset ownership (e.g., cars or real estate), and low dependency ratios, suggesting minimal familial support. These factors increase vulnerability to financial instability and unexpected expenses, elevating their risk profile.
+
+-   **Cluster 4 (17%)**: This is the **lowest-risk cluster**, representing retirees or individuals with stable pension incomes. Members are older (average age: 59) and have the longest unemployment periods, aligning with retirement. Despite lower income levels, the stability of pension income reduces financial risk. They exhibit minimal delinquent behavior, making this cluster low-risk overall.
+
+**Conclusion**
+
+The segmentation and profiling exercise demonstrates how data-driven methodologies can effectively classify customers based on risk. The findings highlight the importance of targeted financial strategies to mitigate risk, optimize resource allocation, and foster customer stability. Future research could delve deeper into sub-cluster analysis, incorporating additional behavioral or transactional data, to enhance the precision of risk predictions and interventions.
+
+# 7. Key Takeaways
+
+1.  **Effectiveness of PCA for Dimensionality Reduction**
+
+    -   PCA successfully reduced the complexity of the high-dimensional dataset while preserving \~45% of the variability within the first 10 principal components. This dimensionality reduction enabled better interpretability and facilitated clustering.
+
+2.  **Customer Segmentation Using K-Means Clustering**
+
+    -   The segmentation revealed four distinct customer clusters, each representing unique demographic, financial, and behavioral profiles:
+
+        -   **Cluster 1:** Low-to-moderate-income workers with high delinquency risks and dependency ratios.
+
+        -   **Cluster 2:** Balanced mid-risk professionals showing moderate financial stability with some stress indicators.
+
+        -   **Cluster 3:** High-risk younger individuals with low incomes, limited assets, and higher vulnerability to financial instability.
+
+        -   **Cluster 4:** Low-risk retirees with stable incomes but low financial activity.
+
+3.  **Insights for Risk Management**
+
+    -   Early repayment behavior (e.g., within the first 10–20 months) emerged as a critical indicator of future financial risk. Clusters with high dependency ratios and lower financial stability (e.g., Cluster 1 and Cluster 3) warrant targeted financial education and intervention programs.
+
+4.  **Utility of Silhouette Analysis**
+
+    -   The silhouette analysis confirmed the moderate-to-good quality of the clustering solution, with an average silhouette width of 0.415. It highlighted well-defined clusters and identified potential overlaps that could be addressed in future refinements.
+
+5.  **Future Directions**
+
+    -   Future research could incorporate additional features such as transactional or behavioral data, refine clustering algorithms for better separability, and explore hierarchical or ensemble clustering methods to enhance risk prediction accuracy.
+
+# 8. References
+
+-   **Abdulhafedh, A. (2021).** *Incorporating K-means, Hierarchical Clustering, and PCA in Customer Segmentation.* ResearchGate ([Link](https://www.researchgate.net/profile/Azad-Abdulhafedh/publication/349094412_Incorporating_K-means_Hierarchical_Clustering_and_PCA_in_Customer_Segmentation/links/601f494292851c4ed554724d/Incorporating-K-means-Hierarchical-Clustering-and-PCA-in-Customer-Segmentation.pdf))
+
+-   **C. K. Kao and J. Bin Yang**, “Comparison of windows-based delay analysis methods,” Int. J. Proj. Manag., vol. 27, no. 4, pp. 408–418, 2009, doi: 10.1016/j.ijproman.2008.05.016.
+
+-   **Andersen, T. G., & Sidenius, J. (2000).** Statistical methods in credit risk modeling. In M. Dempster (Ed.), Risk Management: Value at Risk and Beyond. Cambridge University Press.
